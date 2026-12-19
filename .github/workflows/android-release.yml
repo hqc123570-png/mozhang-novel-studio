@@ -1,0 +1,73 @@
+name: Android CI and Release
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Import full source bundle (initial bootstrap only)
+        if: ${{ !hashFiles('app/build.gradle') }}
+        env:
+          SOURCE_BUNDLE_URL: https://aka.doubaocdn.com/s/7pcdWDypaP
+          SOURCE_BUNDLE_SHA256: 997e6c1bb4cb152615bf8d176f32104515f4c456594531a15352183f2ca4f684
+        run: |
+          set -euo pipefail
+          curl -fsSL "$SOURCE_BUNDLE_URL" -o /tmp/mozhang-source.tgz
+          echo "$SOURCE_BUNDLE_SHA256  /tmp/mozhang-source.tgz" | sha256sum -c -
+          rm -rf /tmp/mozhang-source
+          mkdir -p /tmp/mozhang-source
+          tar -xzf /tmp/mozhang-source.tgz -C /tmp/mozhang-source
+          cp -a /tmp/mozhang-source/. ./
+          chmod +x gradlew
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if ! git diff --cached --quiet; then
+            git commit -m "chore: import Mozhang Novel Studio source [skip ci]"
+            git push origin HEAD:main
+          fi
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-34 build-tools;34.0.0'
+
+      - name: Build release APK
+        run: |
+          set -euo pipefail
+          test -f app/build.gradle
+          chmod +x gradlew
+          ./gradlew --no-daemon :app:assembleRelease
+
+      - name: Publish v1.1.0 release with signed APK
+        if: ${{ hashFiles('release/mozhang-novel-studio-v1.1.0.apk') != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if gh release view v1.1.0 >/dev/null 2>&1; then
+            echo "Release v1.1.0 already exists; skipping."
+            exit 0
+          fi
+          gh release create v1.1.0 \
+            release/mozhang-novel-studio-v1.1.0.apk \
+            --title "墨章 · AI 小说工坊 v1.1.0" \
+            --notes-file RELEASE_NOTES.md
